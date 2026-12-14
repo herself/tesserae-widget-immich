@@ -62,17 +62,18 @@
         <i class="ph ph-broadcast" aria-hidden="true"></i>
         <span>Test connection</span>
       </button>
-      <form method="post" action="{{ url_for('picture_immich_admin.delete_library', library_id=library.id) }}"
-            onsubmit="return confirm('Remove this library? Cells using it will fall back to an error state until reassigned.');"
-            style="display:inline;">
-        <button type="submit" class="btn btn-ghost">
-          <i class="ph ph-trash" aria-hidden="true"></i>
-          <span>Delete</span>
-        </button>
-      </form>
+      <button type="submit" form="immich-delete-library" class="btn btn-ghost">
+        <i class="ph ph-trash" aria-hidden="true"></i>
+        <span>Delete</span>
+      </button>
       {% endif %}
     </div>
   </form>
+  {% if mode == 'edit' %}
+  <form id="immich-delete-library" method="post"
+        action="{{ url_for('picture_immich_admin.delete_library', library_id=library.id) }}"
+        onsubmit="return confirm('Remove this library? Cells using it will fall back to an error state until reassigned.');"></form>
+  {% endif %}
 </section>
 
 <style>

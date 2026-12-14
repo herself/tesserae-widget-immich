@@ -112,11 +112,13 @@ CELL_JPEG_QUALITY = 90
 # wasn't generated), and finally fall back to the original bytes
 # we transcode locally for assets whose derivatives don't exist
 # yet (new uploads, jobs queue paused, etc.).
+# Immich defaults to the unedited image, even for previews. Request the
+# saved edits at every size so switching to the original keeps the crop.
 IMMICH_THUMB_CASCADE = (
-    "/api/assets/{asset_id}/thumbnail?size=preview",
-    "/api/assets/{asset_id}/thumbnail?size=thumbnail",
+    "/api/assets/{asset_id}/thumbnail?size=preview&edited=true",
+    "/api/assets/{asset_id}/thumbnail?size=thumbnail&edited=true",
 )
-IMMICH_ORIGINAL = "/api/assets/{asset_id}/original"
+IMMICH_ORIGINAL = "/api/assets/{asset_id}/original?edited=true"
 
 logger = logging.getLogger(__name__)
 
@@ -2031,11 +2033,7 @@ def blueprint() -> Blueprint:
         # ``?thumb=1`` (the Lineups previews): Immich's small thumbnail first,
         # never read just to be scaled up, and cacheable by the browser.
         thumb = request.args.get("thumb") == "1"
-        cascade: tuple[str, ...] = (
-            ("/api/assets/{asset_id}/thumbnail?size=thumbnail", IMMICH_THUMB_CASCADE[0])
-            if thumb
-            else IMMICH_THUMB_CASCADE
-        )
+        cascade: tuple[str, ...] = IMMICH_THUMB_CASCADE[::-1] if thumb else IMMICH_THUMB_CASCADE
         if thumb:
             target = None
         full = request.args.get("full") == "1" and not thumb

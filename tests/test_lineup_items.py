@@ -305,7 +305,7 @@ def test_thumb_reads_the_small_thumbnail_and_is_cacheable(server, monkeypatch) -
     app.register_blueprint(server.blueprint(), url_prefix="/plugins/picture_immich")
     resp = app.test_client().get("/plugins/picture_immich/image/lib1/a1?thumb=1&w=3840&h=2160")
     assert resp.status_code == 200
-    assert asked == ["http://immich/api/assets/a1/thumbnail?size=thumbnail"]
+    assert asked == ["http://immich/api/assets/a1/thumbnail?size=thumbnail&edited=true"]
     assert "max-age" in resp.headers["Cache-Control"]
     from PIL import Image
 

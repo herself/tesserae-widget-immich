@@ -598,7 +598,7 @@ def test_a_small_cell_is_served_from_the_preview(monkeypatch) -> None:
     )
     resp = client.get("/plugins/picture_immich/image/lib/a1?w=800&h=480")
     assert resp.status_code == 200
-    assert not any("original" in u for u in asked)
+    assert asked == ["http://immich/api/assets/a1/thumbnail?size=preview&edited=true"]
     assert _size(resp.data) == (853, 480)
 
 
@@ -610,7 +610,10 @@ def test_a_4k_cell_reads_the_original_and_covers_it(monkeypatch) -> None:
         {"size=preview": _jpeg((2560, 1440)), "original": _jpeg((6000, 4000))},
     )
     resp = client.get("/plugins/picture_immich/image/lib/a1?w=3840&h=2160")
-    assert asked[-1].endswith("/api/assets/a1/original")
+    assert asked == [
+        "http://immich/api/assets/a1/thumbnail?size=preview&edited=true",
+        "http://immich/api/assets/a1/original?edited=true",
+    ]
     assert _size(resp.data) == (3840, 2560)
 
 
@@ -674,7 +677,7 @@ def test_full_resolution_reads_the_original_first(monkeypatch, query, size) -> N
     )
     resp = client.get("/plugins/picture_immich/image/lib/a1?full=1" + query)
     assert resp.status_code == 200
-    assert asked == ["http://immich/api/assets/a1/original"]
+    assert asked == ["http://immich/api/assets/a1/original?edited=true"]
     assert _size(resp.data) == size
 
 
@@ -687,7 +690,7 @@ def test_full_resolution_falls_back_to_preview(monkeypatch, failure) -> None:
     open_preview = server.urllib.request.urlopen
 
     def urlopen(req, timeout=0):
-        if req.full_url.endswith("/original"):
+        if req.full_url.endswith("/original?edited=true"):
             asked.append(req.full_url)
             if failure == "offline":
                 raise urllib.error.URLError("offline")
@@ -698,8 +701,8 @@ def test_full_resolution_falls_back_to_preview(monkeypatch, failure) -> None:
     resp = client.get("/plugins/picture_immich/image/lib/a1?full=1&w=3840&h=2160")
     assert resp.status_code == 200
     assert asked == [
-        "http://immich/api/assets/a1/original",
-        "http://immich/api/assets/a1/thumbnail?size=preview",
+        "http://immich/api/assets/a1/original?edited=true",
+        "http://immich/api/assets/a1/thumbnail?size=preview&edited=true",
     ]
     assert _size(resp.data) == (2560, 1440)
 
@@ -718,7 +721,7 @@ def test_lineup_thumbnails_ignore_full_resolution(monkeypatch) -> None:
         "/plugins/picture_immich/image/lib/a1?thumb=1&full=1&w=3840&h=2160"
     )
     assert resp.status_code == 200
-    assert asked == ["http://immich/api/assets/a1/thumbnail?size=thumbnail"]
+    assert asked == ["http://immich/api/assets/a1/thumbnail?size=thumbnail&edited=true"]
     assert _size(resp.data) == (320, 240)
     assert resp.headers["Cache-Control"] == "private, max-age=3600"
 
@@ -737,7 +740,7 @@ def test_full_resolution_skips_an_original_it_cannot_draw(monkeypatch) -> None:
     )
     resp = client.get("/plugins/picture_immich/image/lib/a1?full=1&w=1920&h=1080")
     assert resp.status_code == 200
-    assert asked[0].endswith("/original") and "size=preview" in asked[1]
+    assert asked[0].endswith("/original?edited=true") and "size=preview" in asked[1]
     assert Image.open(io.BytesIO(resp.data)).size == (1920, 1080)
 
 

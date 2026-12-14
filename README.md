@@ -170,12 +170,15 @@ unknown `{word}` is printed as it is.
   timeline covers every member's assets of a shared album; same
   `asset.read` permission as `search/random`),
   `/api/albums`, and
-  `/api/assets/<id>/thumbnail?size=preview` (with a fallback
-  cascade to `?size=thumbnail` then `/original`). If a future
+  `/api/assets/<id>/thumbnail?size=preview&edited=true` (with a fallback
+  cascade to `?size=thumbnail&edited=true` then `/original?edited=true`). If a future
   Immich release changes these paths, the widget will fail loudly
   and surface the upstream error on the cell.
 
 ## Photo size
+
+Dashboard photos and Lineups previews use the edits saved in Immich, including
+crops. Photos without edits display as before.
 
 Each photo is sized to the cell it is drawn in, so a 4K screen gets a 4K photo
 and an 800 x 480 e-paper tag about 800 px, never the full original. Immich's
