@@ -13,6 +13,11 @@ Immich servers.
   the server; the panel client only sees a Tesserae-proxied
   preview URL.
 
+Tesserae stores connections separately for each installed widget ID. When
+updating an imported widget, keep the same ID to retain its connections.
+If you switch from the marketplace widget to a differently named import,
+add the library in the imported widget and select it in the dashboard cell.
+
 ## Modes
 
 | Mode             | Behaviour                                             |

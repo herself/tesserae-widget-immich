@@ -5,7 +5,7 @@
 {% block main %}
 <div class="page-head">
   <h1><i class="ph-bold ph-images-square" aria-hidden="true"></i> {% if mode == 'new' %}New Immich library{% else %}{{ library.name }}{% endif %}</h1>
-  <p class="page-blurb"><a href="{{ url_for('picture_immich_admin.index') }}"><i class="ph ph-arrow-left" aria-hidden="true"></i> Back to libraries</a></p>
+  <p class="page-blurb"><a href="{{ url_for('.index') }}"><i class="ph ph-arrow-left" aria-hidden="true"></i> Back to libraries</a></p>
 </div>
 
 {% if test_result is not none %}
@@ -23,7 +23,7 @@
   {{ card_head('Connection', icon_name='plugs-connected', level=2,
                blurb='URL, API key, and a friendly name. The API key is stored encrypted on disk; the panel client never sees it.') }}
 
-  {% set form_action = url_for('picture_immich_admin.create_library') if mode == 'new' else url_for('picture_immich_admin.update_library', library_id=library.id) %}
+  {% set form_action = url_for('.create_library') if mode == 'new' else url_for('.update_library', library_id=library.id) %}
   <form method="post" action="{{ form_action }}" class="form" autocomplete="off">
     <div class="field-grid">
       <div class="field">
@@ -58,7 +58,7 @@
     <div class="actions">
       {{ button(('Add library' if mode == 'new' else 'Save'), icon='floppy-disk') }}
       {% if mode == 'edit' %}
-      <button type="submit" formaction="{{ url_for('picture_immich_admin.test_library', library_id=library.id) }}" class="btn">
+      <button type="submit" formaction="{{ url_for('.test_library', library_id=library.id) }}" class="btn">
         <i class="ph ph-broadcast" aria-hidden="true"></i>
         <span>Test connection</span>
       </button>
@@ -71,7 +71,7 @@
   </form>
   {% if mode == 'edit' %}
   <form id="immich-delete-library" method="post"
-        action="{{ url_for('picture_immich_admin.delete_library', library_id=library.id) }}"
+        action="{{ url_for('.delete_library', library_id=library.id) }}"
         onsubmit="return confirm('Remove this library? Cells using it will fall back to an error state until reassigned.');"></form>
   {% endif %}
 </section>

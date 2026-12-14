@@ -93,7 +93,27 @@ def test_server_module_exposes_plugin_contract() -> None:
     # Without actually registering against an app, we can't enumerate
     # rules. Just confirm the blueprint object came back; rule-level
     # checks live in the host-side widget-loader tests.
-    assert bp.name == "picture_immich_admin"
+
+
+def test_library_saved_under_installed_id_is_available_in_editor(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    server = _load_server()
+    from flask import Flask
+
+    app = Flask(__name__)
+    app.testing = True
+    app.secret_key = "test"
+    app.config["PLUGIN_REGISTRY"] = {ROOT.name: SimpleNamespace(data_dir=tmp_path)}
+    prefix = f"/plugins/{ROOT.name}"
+    app.register_blueprint(server.blueprint(), url_prefix=prefix)
+    response = app.test_client().post(
+        f"{prefix}/libraries",
+        data={"name": "Home", "url": "https://immich.example.org", "api_key": "test"},
+    )
+    assert response.location == f"{prefix}/"
+    with app.app_context():
+        assert [row["label"] for row in server.choices("libraries")] == ["Home"]
 
 
 def _load_server():

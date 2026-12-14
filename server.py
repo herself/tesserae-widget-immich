@@ -4,7 +4,7 @@ A "library" is a saved connection to an Immich server: name, URL, and
 API key. Connections live in ``libraries.json`` inside the plugin's
 ``data_dir``; API keys are wrapped with the host's ``SecretBox`` so
 they never sit in plaintext on disk. The admin pages under
-``/plugins/picture_immich/`` let the user CRUD libraries; cell options
+``/plugins/<plugin_id>/`` let the user CRUD libraries; cell options
 pick a library + mode per cell.
 
 Modes:
@@ -24,7 +24,7 @@ Modes:
   ``tag.read`` permission.
 
 The browser/panel client never sees the API key. All image fetches go
-through ``GET /plugins/picture_immich/image/<library_id>/<asset_id>``,
+through ``GET /plugins/<plugin_id>/image/<library_id>/<asset_id>``,
 which proxies to Immich's preview endpoint with the stored key.
 """
 
@@ -122,6 +122,9 @@ IMMICH_ORIGINAL = "/api/assets/{asset_id}/original?edited=true"
 
 logger = logging.getLogger(__name__)
 
+# Tesserae registers the installation directory name, which can differ
+# from the marketplace ID when the widget is imported from an archive.
+_PLUGIN_ID = Path(__file__).parent.name
 LIBRARIES_FILE = "libraries.json"
 HTTP_TIMEOUT_S = 12
 PROXY_TIMEOUT_S = 30
@@ -133,9 +136,9 @@ _LIBRARY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 
 def _data_dir() -> Path:
     registry = current_app.config["PLUGIN_REGISTRY"]
-    plugin = registry.get("picture_immich")
+    plugin = registry.get(_PLUGIN_ID)
     if plugin is None:
-        raise RuntimeError("picture_immich plugin not registered")
+        raise RuntimeError(f"{_PLUGIN_ID} plugin not registered")
     path: Path = plugin.data_dir
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -1645,7 +1648,7 @@ def lineup_items(
             "key": item["id"],
             "label": item["label"],
             "thumb": (
-                f"/plugins/picture_immich/image/{safe_library}/"
+                f"/plugins/{_PLUGIN_ID}/image/{safe_library}/"
                 f"{urllib.parse.quote(item['id'], safe='')}?thumb=1"
             ),
         }
@@ -1887,7 +1890,7 @@ def fetch(
         "memory_year": asset.get("memory_year"),
         "location": asset.get("location"),
         "caption": caption,
-        "image_url": f"/plugins/picture_immich/image/{safe_library}/{safe_asset}{size_query}",
+        "image_url": f"/plugins/{_PLUGIN_ID}/image/{safe_library}/{safe_asset}{size_query}",
         "scale": options.get("scale") or "fit",
         "show_caption": bool(options.get("show_caption", True)),
         "mode": mode,
@@ -1898,7 +1901,7 @@ def fetch(
 
 
 def blueprint() -> Blueprint:
-    bp = Blueprint("picture_immich_admin", __name__, template_folder="templates")
+    bp = Blueprint(f"{_PLUGIN_ID}_admin", __name__, template_folder="templates")
 
     @bp.get("/")
     def index() -> str:
@@ -1923,7 +1926,7 @@ def blueprint() -> Blueprint:
         api_key = (request.form.get("api_key") or "").strip()
         if not name or not url or not api_key:
             flash("Name, URL, and API key are all required.", "warn")
-            return redirect(url_for("picture_immich_admin.new_library"))
+            return redirect(url_for(".new_library"))
         libraries = _load_libraries(data_dir)
         libraries.append(
             {
@@ -1935,7 +1938,7 @@ def blueprint() -> Blueprint:
         )
         _save_libraries(data_dir, libraries)
         flash(f"Added Immich library {name!r}.", "ok")
-        return redirect(url_for("picture_immich_admin.index"))
+        return redirect(url_for(".index"))
 
     @bp.get("/libraries/<library_id>")
     def show_library(library_id: str) -> str | Response:
@@ -1965,9 +1968,7 @@ def blueprint() -> Blueprint:
         api_key = (request.form.get("api_key") or "").strip()
         if not name or not url:
             flash("Name and URL are required.", "warn")
-            return redirect(
-                url_for("picture_immich_admin.show_library", library_id=library_id)
-            )
+            return redirect(url_for(".show_library", library_id=library_id))
         target["name"] = name
         target["url"] = url
         # Empty ``api_key`` field on edit means "leave as-is"; the
@@ -1977,7 +1978,7 @@ def blueprint() -> Blueprint:
             target["api_key_secret"] = _wrap_token(api_key)
         _save_libraries(data_dir, libraries)
         flash(f"Updated {name!r}.", "ok")
-        return redirect(url_for("picture_immich_admin.index"))
+        return redirect(url_for(".index"))
 
     @bp.post("/libraries/<library_id>/delete")
     def delete_library(library_id: str) -> Response:
@@ -1990,7 +1991,7 @@ def blueprint() -> Blueprint:
             abort(404)
         _save_libraries(data_dir, new_libraries)
         flash("Library removed.", "ok")
-        return redirect(url_for("picture_immich_admin.index"))
+        return redirect(url_for(".index"))
 
     @bp.post("/libraries/<library_id>/test")
     def test_library(library_id: str) -> str | Response:

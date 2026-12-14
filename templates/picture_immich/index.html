@@ -16,7 +16,7 @@
   <ul class="pi-libs">
     {% for lib in libraries %}
     <li class="pi-lib-row">
-      <a class="pi-lib-link" href="{{ url_for('picture_immich_admin.show_library', library_id=lib.id) }}">
+      <a class="pi-lib-link" href="{{ url_for('.show_library', library_id=lib.id) }}">
         <i class="ph-bold ph-database pi-lib-icon" aria-hidden="true"></i>
         <span class="pi-lib-body">
           <span class="pi-lib-name">{{ lib.name }}</span>
@@ -38,7 +38,7 @@
   {% endif %}
 
   <div class="actions">
-    <a class="btn btn-primary" href="{{ url_for('picture_immich_admin.new_library') }}">
+    <a class="btn btn-primary" href="{{ url_for('.new_library') }}">
       <i class="ph ph-plus" aria-hidden="true"></i>
       <span>Add Immich library</span>
     </a>

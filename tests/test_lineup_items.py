@@ -84,7 +84,7 @@ def test_album_is_listed_with_real_count_and_small_thumbs(server, monkeypatch) -
     items = server.lineup_items(_opts(), ctx=_ctx(server))
     assert [i["key"] for i in items] == ["a1", "a2", "b1"]  # no video, no trashed
     assert items[0]["label"] == "2026-08-20"
-    assert items[0]["thumb"] == "/plugins/picture_immich/image/lib1/a1?thumb=1"
+    assert items[0]["thumb"] == f"/plugins/{ROOT.name}/image/lib1/a1?thumb=1"
     assert server.lineup_item_count(_opts(), ctx=_ctx(server)) == 3
 
 
@@ -252,7 +252,7 @@ def test_a_pinned_cell_shows_that_photo_and_picks_nothing(server, monkeypatch) -
     }
     out, calls = _fetch(server, monkeypatch, _opts(pinned_asset="p1"), detail)
     assert out["asset_id"] == "p1"
-    assert out["image_url"] == "/plugins/picture_immich/image/lib1/p1?w=800&h=480"
+    assert out["image_url"] == f"/plugins/{ROOT.name}/image/lib1/p1?w=800&h=480"
     assert out["location"] == "Lyon, France"
     assert calls == []
 

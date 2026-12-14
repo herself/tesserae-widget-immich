@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix the library page, editor choices, dashboard photos and Lineups previews when importing the widget under a different ID.
+
 - Show crops and other edits saved in Immich on dashboards and in Lineups, including at Full resolution.
 - Fix Delete saving the library instead of removing it. Deletion asks for confirmation and leaves the photos in Immich untouched.
 
