@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Shuffle through every eligible photo before repeating when a cell uses one album of up to 1,000 photos and no tags. Each frame keeps its place across restarts.
+
 - Fix the library page, editor choices, dashboard photos and Lineups previews when importing the widget under a different ID.
 
 - Show crops and other edits saved in Immich on dashboards and in Lineups, including at Full resolution.

@@ -388,15 +388,13 @@ def test_an_album_without_the_fixed_shape_says_so(server, monkeypatch) -> None:
     assert tall["asset_id"].startswith("2026-")
 
 
-def test_a_big_album_falls_through_to_the_search_when_buckets_run_out(
-    server, monkeypatch
-) -> None:
+def test_rotation_includes_matches_beyond_the_first_six_months(server, monkeypatch) -> None:
     buckets = {f"20{y}-01-01": [1.5] for y in range(10, 30)}
-    read = _album_api(monkeypatch, server, buckets)
-    monkeypatch.setattr(server, "_post_json", lambda *a: [WIDE, TALL])
-    out = _fixed(server, mode="albums_tags", album_id=["al"])
-    assert out["asset_id"] == "tall"
-    assert len(read) == server.STRICT_BUCKET_TRIES
+    buckets["2030-01-01"] = [0.75, 0.75]
+    _album_api(monkeypatch, server, buckets)
+    assert {
+        _fixed(server, mode="albums_tags", album_id=["al"])["asset_id"] for _ in range(2)
+    } == {"2030-01-01-0", "2030-01-01-1"}
 
 
 def test_any_passes_over_a_source_without_the_fixed_shape(server, monkeypatch) -> None:
@@ -448,9 +446,11 @@ def test_lineups_list_nothing_of_another_shape_for_a_fixed_shape(
 def test_an_album_timeline_without_ratios_is_no_proof_of_absence(
     server, monkeypatch
 ) -> None:
-    """An older server's timeline has no ratio column: the album is searched
-    instead of being reported as having no portrait photos."""
+    """On older timelines the asset detail supplies the missing shape."""
     _album_api(monkeypatch, server, {"2026-01-01": [None, None]})
-    monkeypatch.setattr(server, "_post_json", lambda *a: [WIDE, TALL])
+    monkeypatch.setattr(
+        server, "_detail_asset",
+        lambda base, key, aid: {**(TALL if aid.endswith("-1") else WIDE), "id": aid},
+    )
     out = _fixed(server, mode="albums_tags", album_id=["al"])
-    assert out["asset_id"] == "tall"
+    assert out["asset_id"] == "2026-01-01-1"

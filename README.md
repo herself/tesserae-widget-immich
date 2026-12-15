@@ -30,7 +30,17 @@ add the library in the imported widget and select it in the dashboard cell.
 
 ### Albums and tags (`albums_tags`)
 
-Choose any number of albums and tags. **Match** decides how they combine:
+Choose **one album and no tags** to shuffle through every eligible photo once
+before repeating. Each frame's cell keeps its place across restarts. A new
+round starts with a different photo from the last one if possible. Editor
+previews and pinned photos don't advance the rotation.
+
+This works for albums of up to 1,000 photos, including shared albums. The
+widget uses the Lineups list, so album changes can take up to an hour to
+appear. A slow album may need several refreshes to finish loading before the
+first draw. Larger albums, tags, and mixed selections still use random picks.
+
+For several albums or tags, **Match** decides how they combine:
 
 - **Any album or tag** (default): a photo from any of them. The album or tag
   is picked weighted by its photo count, so every photo is about equally
@@ -73,7 +83,8 @@ is never shown. Immich's search can't filter by shape, so the widget filters
 what Immich returns and asks again when a batch has none of the shape: up to 4
 batches of 20 random photos, or up to 6 months of an album. If nothing of the
 shape turns up, the cell says "No portrait photos found" instead of showing
-another shape. In a large library where the shape is very rare this can happen
+another shape. Single-album rotation checks the whole list instead of sampling.
+In a large library where the shape is very rare this can happen
 even though such photos exist; put them in an album or under a tag and point
 the cell at that. A photo whose size Immich doesn't report is left out of a
 fixed shape.

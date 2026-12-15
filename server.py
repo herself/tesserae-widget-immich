@@ -15,9 +15,9 @@ Modes:
 * ``random``       — random asset from the whole library
   (``POST /api/search/random``; legacy ``GET /api/assets/random``
   fallback for pre-v3 servers).
-* ``random_album`` — random asset from a specific album
-  (``POST /api/search/random`` with ``albumIds``; legacy
-  ``GET /api/albums/<id>`` embedded-assets fallback for pre-v3).
+* ``albums_tags``  — shuffle one album without replacement; random
+  selection for tags and combinations. ``random_album`` is the legacy
+  name for a single album.
 * ``random_tag``   — random asset carrying a specific tag
   (``POST /api/search/random`` with ``tagIds``; no legacy fallback).
   The tag picker reads ``GET /api/tags``, which needs the API key's
@@ -36,6 +36,7 @@ import logging
 import random
 import re
 import secrets
+import threading
 import time
 import urllib.parse
 import warnings
@@ -1294,8 +1295,8 @@ def _lineup_scopes(options: dict[str, Any], library_id: str) -> list[tuple[str, 
         scopes = [{"source": "random", "id": ""}]
     out = []
     for scope in scopes:
-        # v2: items carry their shape, so older listings are read afresh.
-        raw = f"v2|{library_id}|{scope['source']}|{scope['id']}"
+        # v3 distinguishes complete albums from random fallback samples.
+        raw = f"v3|{library_id}|{scope['source']}|{scope['id']}"
         key = hashlib.sha1(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
         out.append((key, scope))
     return out
@@ -1326,11 +1327,18 @@ def _lineup_read(path: Path) -> dict[str, Any] | None:
     return raw
 
 
+def _write_json_atomic(path: Path, value: Any) -> None:
+    tmp = path.with_suffix(f".{secrets.token_hex(3)}.tmp")
+    try:
+        tmp.write_text(json.dumps(value), encoding="utf-8")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def _lineup_write(path: Path, entry: dict[str, Any]) -> None:
     try:
-        tmp = path.with_suffix(f".{secrets.token_hex(3)}.tmp")
-        tmp.write_text(json.dumps(entry), encoding="utf-8")
-        tmp.replace(path)
+        _write_json_atomic(path, entry)
         cutoff = time.time() - LINEUP_FILE_MAX_AGE_S
         for old in path.parent.glob("lineup_*.json"):
             if old != path and old.stat().st_mtime < cutoff:
@@ -1381,14 +1389,15 @@ def _album_items_step(
             headers=headers,
             timeout=_call_timeout(deadline),
         )
-        if not isinstance(buckets, list):
+        if not isinstance(buckets, list) or any(
+            not isinstance(b, dict) or not isinstance(b.get("timeBucket"), str)
+            for b in buckets
+        ):
             raise ValueError("no timeline")
         pending = [
             b["timeBucket"]
             for b in buckets
-            if isinstance(b, dict)
-            and isinstance(b.get("timeBucket"), str)
-            and not (isinstance(b.get("count"), int) and b["count"] <= 0)
+            if not (isinstance(b.get("count"), int) and b["count"] <= 0)
         ]
         entry["pending"] = pending
         entry["total"] = sum(
@@ -1400,17 +1409,20 @@ def _album_items_step(
         )
     items: list[dict[str, str]] = entry["items"]
     pending: list[str] = entry["pending"]
-    while pending and len(items) < LINEUP_MAX_ITEMS and time.monotonic() < deadline:
+    while pending and len(items) <= LINEUP_MAX_ITEMS and time.monotonic() < deadline:
         query = urllib.parse.urlencode({"albumId": album_id, "timeBucket": pending[0]})
         cols = fetch_json(
             f"{base}/api/timeline/bucket?{query}",
             headers=headers,
             timeout=_call_timeout(deadline),
         )
-        pending.pop(0)
         if not isinstance(cols, dict) or not isinstance(cols.get("id"), list):
-            continue
+            raise ValueError("missing timeline bucket")
         n = len(cols["id"])
+        columns = ("isImage", "isTrashed", "fileCreatedAt", "ratio")
+        if any(len(cols[k]) != n for k in columns if cols.get(k)):
+            raise ValueError("incomplete timeline bucket")
+        pending.pop(0)
         is_image = cols.get("isImage") or [True] * n
         trashed = cols.get("isTrashed") or [False] * n
         created = cols.get("fileCreatedAt") or [""] * n
@@ -1423,13 +1435,14 @@ def _album_items_step(
                 item = _lineup_item({"id": asset_id, "fileCreatedAt": when, **size})
                 if item:
                     items.append(item)
-    if len(items) >= LINEUP_MAX_ITEMS and (pending or len(items) > LINEUP_MAX_ITEMS):
+    if len(items) > LINEUP_MAX_ITEMS:
         del items[LINEUP_MAX_ITEMS:]
         pending.clear()
         entry["capped"] = True
     elif not pending:
         # Every bucket read: the buckets' own count includes videos.
         entry["total"] = len(items)
+        entry["complete"] = True
     return entry
 
 
@@ -1591,9 +1604,40 @@ def _scope_listing(
             working["total"] = _library_total(base, key, deadline) or len(working["items"])
     except Exception as exc:
         logger.info("picture_immich: lineup listing failed (%s): %s", scope["source"], exc)
+        if scope["source"] == "album" and working["pending"] is None:
+            # Pre-v3 albums can embed the entire list even without a timeline.
+            try:
+                album = fetch_json(
+                    f"{base}/api/albums/{urllib.parse.quote(scope['id'], safe='')}",
+                    headers=_api_headers(key),
+                    timeout=_call_timeout(deadline),
+                )
+            except Exception as exc:
+                logger.info("picture_immich: legacy album listing failed: %s", exc)
+                album = None
+            assets = album.get("assets") if isinstance(album, dict) else None
+            if isinstance(assets, list):
+                items = [
+                    item
+                    for a in assets
+                    if isinstance(a, dict)
+                    and a.get("type", "IMAGE") == "IMAGE"
+                    and not a.get("isTrashed")
+                    and (item := _lineup_item(a))
+                ]
+                working.update(
+                    items=items[:LINEUP_MAX_ITEMS],
+                    total=len(items),
+                    pending=[],
+                    complete=len(items) <= LINEUP_MAX_ITEMS,
+                    capped=len(items) > LINEUP_MAX_ITEMS,
+                    ts=time.time(),
+                )
+                _lineup_write(path, working)
+                return working
         if entry is not None:
             return entry
-        if not working["items"]:
+        if not working["items"] and not working["pending"]:
             # No timeline / search API (an old server): list a random pool.
             try:
                 working["items"] = _random_items(
@@ -1606,8 +1650,10 @@ def _scope_listing(
                 working["items"] = []
             working["pending"] = []
             working["total"] = len(working["items"])
-            if not working["items"]:
-                return {"items": [], "total": 0, "pending": []}
+            if not working["items"] or scope["source"] == "album":
+                # A random sample is useful for previews, but must never
+                # displace the full album for an hour after a transient error.
+                return working
     if not working.get("total"):
         working["total"] = len(working["items"])
     working["ts"] = time.time()
@@ -1693,7 +1739,10 @@ def _pinned_asset(library: dict[str, Any], asset_id: str) -> dict[str, Any] | No
     key = _unwrap_token(library.get("api_key_secret", ""))
     if not (base and key and _ASSET_ID_RE.match(asset_id)):
         return None
-    asset = _detail_asset(base, key, asset_id)
+    return _photo_detail(_detail_asset(base, key, asset_id), asset_id)
+
+
+def _photo_detail(asset: dict[str, Any] | None, asset_id: str) -> dict[str, Any] | None:
     if not asset or asset.get("id") != asset_id or asset.get("isTrashed"):
         return None
     if str(asset.get("type") or "IMAGE").upper() != "IMAGE":
@@ -1706,6 +1755,105 @@ def _pinned_asset(library: dict[str, Any], asset_id: str) -> dict[str, Any] | No
         "location": _location_of(asset),
         "place": _place_of(asset),
     }
+
+
+# One lock per placement: concurrent renders must not take the same turn,
+# but a slow Immich request must not block other frames.
+_rotation_locks: dict[Path, threading.Lock] = {}
+
+
+def _rotate_album(
+    library: dict[str, Any], options: dict[str, Any], ctx: dict[str, Any],
+    shapes: frozenset[str] | None,
+) -> dict[str, Any] | None:
+    """Draw without replacement from a complete, shared-album-aware listing.
+    Save IDs, not list positions: a cache refresh can reorder, add or remove photos."""
+    data_dir = _lineup_data_dir(ctx)
+    [(key_id, scope)] = _lineup_scopes(options, library["id"])
+    placement = ctx.get("placement_id") or ctx.get("cell_id")
+    identity = [key_id, placement, ctx.get("target_device_id"), sorted(shapes or ())]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:24]
+    path = data_dir / f"rotation_{digest}.json"
+    lock = _rotation_locks.get(path) or _rotation_locks.setdefault(path, threading.Lock())
+    with lock:
+        listing = _scope_listing(
+            data_dir, library, key_id, scope, time.monotonic() + LINEUP_FETCH_BUDGET_S
+        )
+        if not listing or not listing.get("complete"):
+            if listing and listing.get("capped"):
+                return _pick_asset_album(library, scope["id"], shapes)
+            if listing and listing.get("pending"):
+                return {"error": "Still loading the album. Rotation will resume on the next refresh."}
+            return {"error": "Could not list the full album. Check the Immich connection."}
+
+        return _draw_album_photo(
+            library, listing["items"], shapes, path, ctx.get("settled", not ctx.get("preview"))
+        )
+
+
+def _draw_album_photo(
+    library: dict[str, Any],
+    items: list[dict[str, str]],
+    shapes: frozenset[str] | None,
+    path: Path,
+    settled: bool,
+) -> dict[str, Any] | None:
+    base = library["url"].rstrip("/")
+    key = _unwrap_token(library["api_key_secret"])
+    if not key or not items:
+        return None
+
+    # Older timelines omit ratios. Check those by detail on fixed orientations.
+    if isinstance(shapes, StrictShapes):
+        pool = [i for i in items if not i.get("shape") or i["shape"] in shapes]
+    else:
+        pool = _prefer_shape(items, shapes, lambda i: i.get("shape"))
+    eligible = {i["id"]: i.get("shape") for i in pool}
+    try:
+        history = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        history = []
+
+    # Only revisit previously shown photos after exhausting the unseen ones.
+    # A missing detail response isn't proof that a photo is ineligible.
+    last = history[-1] if history else None
+    remaining = eligible.keys() - history
+    unsupported = None
+    failures = 0
+    while eligible:
+        if not remaining:
+            if failures:
+                return None
+            history = []
+            remaining = set(eligible)
+            if len(remaining) > 1:
+                remaining.discard(last)
+        asset_id = random.choice(tuple(remaining))  # noqa: S311
+        remaining.remove(asset_id)
+        shape = eligible.pop(asset_id)
+        detail = _detail_asset(base, key, asset_id)
+        if not detail:
+            failures += 1
+            if failures >= 5:
+                return None
+            continue
+        photo = _photo_detail(detail, asset_id)
+        if not photo:
+            continue
+        if isinstance(shapes, StrictShapes) and (shape or _asset_shape(detail)) not in shapes:
+            continue
+        if not _HEIF_AVAILABLE and "heic" in str(photo["mime"]).lower():
+            unsupported = photo
+            continue
+        if settled:
+            history.append(asset_id)
+            _write_json_atomic(path, history)
+        return photo
+    if failures:
+        return None
+    if isinstance(shapes, StrictShapes) and not unsupported:
+        raise NoShapeMatchError
+    return unsupported
 
 
 # ----- plugin contract ------------------------------------------------
@@ -1812,25 +1960,33 @@ def fetch(
             album_ids, tag_ids, match = _selection(options)
             if not (album_ids or tag_ids):
                 return {"error": "Pick an album or a tag in the cell editor."}
-            try:
+            if len(album_ids) == 1 and not tag_ids:
+                try:
+                    asset = _rotate_album(library, options, ctx, shapes)
+                except (OSError, json.JSONDecodeError) as exc:
+                    logger.warning("picture_immich: album rotation unavailable: %s", exc)
+                    return {"error": "Could not read or save album rotation in the widget data folder."}
+                if asset and "error" in asset:
+                    return asset
+            else:
                 asset = _pick_asset_collection(library, album_ids, tag_ids, match, shapes)
-            except SearchFailedError:
-                return {
-                    "error": "Immich did not answer the search for photos in every "
-                    "chosen album and tag. Check the library connection."
-                }
-            if asset is None and match == "all" and len(album_ids) + len(tag_ids) > 1:
-                return {
-                    "error": "No photo of yours is in every chosen album with every "
-                    "chosen tag. Set Match to Any album or tag, or choose fewer. "
-                    "Every only finds photos owned by the API key's user, so other "
-                    "members' photos in a shared album don't count."
-                }
+                if asset is None and match == "all" and len(album_ids) + len(tag_ids) > 1:
+                    return {
+                        "error": "No photo of yours is in every chosen album with every "
+                        "chosen tag. Set Match to Any album or tag, or choose fewer. "
+                        "Every only finds photos owned by the API key's user, so other "
+                        "members' photos in a shared album don't count."
+                    }
         else:
             # ``memory`` (default). Falls back to ``random`` when the
             # library has no memory for today, so the cell still paints
             # something useful rather than an empty error tile.
             asset = _pick_asset_memory(library, shapes) or _pick_asset_random(library, shapes)
+    except SearchFailedError:
+        return {
+            "error": "Immich did not answer the search for photos in every "
+            "chosen album and tag. Check the library connection."
+        }
     except NoShapeMatchError:
         # A fixed Portrait, Landscape or Square never shows another shape.
         shape = next(iter(shapes or ()), "matching")

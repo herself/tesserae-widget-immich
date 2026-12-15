@@ -234,7 +234,7 @@ def _fetch(server, monkeypatch, options, detail=None, picked=None):
         calls.append(a)
         return picked
 
-    for name in ("_pick_asset_random", "_pick_asset_album", "_pick_asset_tag", "_pick_asset_memory"):
+    for name in ("_pick_asset_random", "_rotate_album", "_pick_asset_tag", "_pick_asset_memory"):
         monkeypatch.setattr(server, name, pick)
     out = server.fetch(options, {}, ctx={"cell_w": 800, "cell_h": 480})
     return out, calls

@@ -112,15 +112,107 @@ def test_any_tries_another_source_when_one_comes_back_empty(
     assert out["asset_id"] == "from-t"
 
 
-def test_one_album_keeps_the_shared_album_timeline(server, monkeypatch) -> None:
-    monkeypatch.setattr(
-        server, "_source_count", lambda *a: pytest.fail("one source needs no count")
-    )
-    monkeypatch.setattr(
-        server, "_pick_asset_album", lambda lib, a, *_: {"asset_id": f"from-{a}"}
-    )
-    out = server.fetch(_opts(album_id="a", match="all"), {}, ctx={})
-    assert out["asset_id"] == "from-a"
+def _album(server, monkeypatch, buckets):
+    def get(url, **kwargs):
+        if "/timeline/buckets?" in url:
+            return [{"timeBucket": b, "count": len(ids)} for b, ids in buckets.items()]
+        if "/timeline/bucket?" in url:
+            ids = buckets[url.split("timeBucket=")[1]]
+            return {"id": ids, "isImage": [i != "video" for i in ids],
+                    "isTrashed": [i == "trash" for i in ids]}
+        assert "/assets/" in url
+        return {"id": url.rsplit("/", 1)[1], "originalMimeType": "image/jpeg"}
+
+    monkeypatch.setattr(server, "fetch_json", get)
+
+
+@pytest.mark.parametrize("mode", ["albums_tags", "random_album"])
+def test_album_cycles_across_all_buckets_without_repeating(server, monkeypatch, mode):
+    _album(server, monkeypatch, {"one": ["a", "video", "b"], "two": ["b", "trash", "c"]})
+    options = _opts(mode=mode, album_id="al", match="all")
+    # Prefer the last photo of the preceding round whenever it is offered.
+    picks = iter([min, min, min, max, max, max, min, min, min])
+    monkeypatch.setattr(server.random, "choice", lambda candidates: next(picks)(candidates))
+    draws = [server.fetch(options, {}, ctx={})["asset_id"] for _ in range(9)]
+    for start in range(0, 9, 3):
+        assert set(draws[start:start + 3]) == {"a", "b", "c"}
+    assert draws[2] != draws[3] and draws[5] != draws[6]
+
+
+def test_album_progress_survives_refresh_and_ignores_previews_and_pins(server, monkeypatch):
+    buckets = {"one": ["a", "b"]}
+    _album(server, monkeypatch, buckets)
+    monkeypatch.setattr(server.random, "choice", min)
+    options = _opts(album_id=["al"])
+
+    def draw(place="one", **ctx):
+        return server.fetch(options, {}, ctx={"placement_id": place, **ctx})["asset_id"]
+
+    assert draw(preview=True) == "a"
+    assert draw() == "a"
+    assert draw("two") == "a"
+    assert draw(settled=False) == "b"
+    assert server.fetch({**options, "pinned_asset": "b"}, {}, ctx={"placement_id": "one"})["asset_id"] == "b"
+    monkeypatch.setattr(server, "LINEUP_TTL_S", -1)
+    buckets["one"] = ["c", "a", "b"]
+    assert draw() == "b"
+    assert draw() == "c"
+    buckets["one"] = ["a"]
+    assert draw() == draw() == "a"
+
+
+def test_incomplete_album_is_not_a_rotation(server, monkeypatch):
+    _album(server, monkeypatch, {"one": ["a"], "two": ["b"]})
+    get = server.fetch_json
+
+    def interrupted(url, **kwargs):
+        if "timeBucket=two" in url:
+            raise OSError("timeout")
+        return get(url, **kwargs)
+
+    opts = _opts(album_id=["al"])
+    monkeypatch.setattr(server, "fetch_json", interrupted)
+    assert "Still loading" in server.fetch(opts, {}, ctx={})["error"]
+    monkeypatch.setattr(server, "fetch_json", get)
+    monkeypatch.setattr(server, "LINEUP_PARTIAL_TTL_S", -1)
+    assert {server.fetch(opts, {}, ctx={})["asset_id"] for _ in range(2)} == {"a", "b"}
+
+
+def test_failed_detail_does_not_consume_the_last_photo(server, monkeypatch):
+    _album(server, monkeypatch, {"one": ["a", "b"]})
+    opts = _opts(album_id=["al"])
+    first = server.fetch(opts, {}, ctx={})["asset_id"]
+    with monkeypatch.context() as patch:
+        patch.setattr(server, "_detail_asset", lambda *args: None)
+        assert "error" in server.fetch(opts, {}, ctx={})
+    assert server.fetch(opts, {}, ctx={})["asset_id"] != first
+
+
+def test_legacy_album_rotates_instead_of_repeating_a_random_sample(server, monkeypatch):
+    assets = [{"id": "a"}, {"id": "b"}, {"id": "clip", "type": "VIDEO"}]
+
+    def get(url, **kwargs):
+        if "/timeline/" in url:
+            raise OSError("no timeline")
+        if "/albums/" in url:
+            return {"assets": assets}
+        return {"id": url.rsplit("/", 1)[1]}
+
+    monkeypatch.setattr(server, "fetch_json", get)
+    opts = _opts(mode="random_album", album_id="al")
+    assert {server.fetch(opts, {}, ctx={})["asset_id"] for _ in range(2)} == {"a", "b"}
+    assets.append({"id": "c"})
+    monkeypatch.setattr(server, "LINEUP_TTL_S", -1)
+    assert server.fetch(opts, {}, ctx={})["asset_id"] == "c"
+
+
+def test_album_at_1000_includes_the_last_photo(server, monkeypatch):
+    photos = [f"p{i}" for i in range(1000)]
+    _album(server, monkeypatch, {"one": photos[:999], "two": photos[999:]})
+    opts = _opts(album_id="al")
+    draws = [server.fetch(opts, {}, ctx={})["asset_id"] for _ in photos]
+    assert set(draws) == set(photos)
+    assert server.fetch(opts, {}, ctx={})["asset_id"] != draws[-1]
 
 
 def test_every_asks_immich_for_all_albums_and_tags_at_once(server, monkeypatch) -> None:
